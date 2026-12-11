@@ -1,8 +1,22 @@
+import { Agent } from "node:https";
+import { rootCertificates } from "node:tls";
+
 import axios from "axios";
 import { z } from "zod";
 
 import { ApiError } from "../../../../errors/apiError";
 import { TBankConfig } from "../../../../lib/constants/env";
+import { CatalogKind } from "../../../../contracts/market";
+import { fundNavResponseSchema } from "./fundNav";
+import {
+    bondEventsResponseSchema,
+    catalogResponseSchema,
+    couponsResponseSchema,
+    dividendsResponseSchema,
+    fundamentalsResponseSchema,
+    marketInstrumentResponseSchema,
+    reportsResponseSchema,
+} from "./marketSchemas";
 import {
     accountsResponseSchema,
     candlesResponseSchema,
@@ -10,15 +24,42 @@ import {
     lastPricesResponseSchema,
     operationsByCursorResponseSchema,
     portfolioResponseSchema,
+    positionsResponseSchema,
+    accruedInterestsResponseSchema,
+    currenciesResponseSchema,
     withdrawLimitsResponseSchema,
 } from "./schemas";
 
 type PostOptions<TSchema extends z.ZodTypeAny> = {
     body: unknown;
-    method: string;
+    endpoint: TBankEndpoint;
     schema: TSchema;
-    service: string;
+    maxResponseBytes?: number;
 };
+
+type TBankEndpoint =
+    | "InstrumentsService/Shares"
+    | "InstrumentsService/Bonds"
+    | "InstrumentsService/Etfs"
+    | "InstrumentsService/Indicatives"
+    | "InstrumentsService/ShareBy"
+    | "InstrumentsService/BondBy"
+    | "InstrumentsService/EtfBy"
+    | "InstrumentsService/GetDividends"
+    | "InstrumentsService/GetBondCoupons"
+    | "InstrumentsService/GetBondEvents"
+    | "InstrumentsService/GetAssetReports"
+    | "InstrumentsService/GetAssetFundamentals"
+    | "InstrumentsService/GetInstrumentBy"
+    | "InstrumentsService/GetAccruedInterests"
+    | "InstrumentsService/Currencies"
+    | "MarketDataService/GetCandles"
+    | "MarketDataService/GetLastPrices"
+    | "OperationsService/GetOperationsByCursor"
+    | "OperationsService/GetPortfolio"
+    | "OperationsService/GetPositions"
+    | "OperationsService/GetWithdrawLimits"
+    | "UsersService/GetAccounts";
 
 export type TBankOperationsRequest = {
     accountId: string;
@@ -73,9 +114,16 @@ const mapUpstreamError = (error: unknown): ApiError => {
 
 export class TBankClient {
     private readonly config: TBankConfig;
+    private readonly httpsAgent?: Agent;
 
     constructor(config: TBankConfig) {
         this.config = config;
+        this.httpsAgent = config.caCertificate
+            ? new Agent({
+                ca: [...rootCertificates, config.caCertificate],
+                rejectUnauthorized: true,
+            })
+            : undefined;
     }
 
     private async post<TSchema extends z.ZodTypeAny>(options: PostOptions<TSchema>): Promise<z.output<TSchema>> {
@@ -90,14 +138,18 @@ export class TBankClient {
         }
 
         try {
+            const [service, method] = options.endpoint.split("/");
             const response = await axios.post(
-                `${this.config.apiBaseUrl}.${options.service}/${options.method}`,
+                `${this.config.apiBaseUrl}.${service}/${method}`,
                 options.body,
                 {
                     headers,
+                    httpsAgent: this.httpsAgent,
                     maxBodyLength: 1_048_576,
-                    maxContentLength: 10_485_760,
+                    maxContentLength: options.maxResponseBytes ?? 10_485_760,
                     maxRedirects: 0,
+                    proxy: false,
+                    responseType: "json",
                     timeout: this.config.timeoutMs,
                 },
             );
@@ -125,63 +177,140 @@ export class TBankClient {
     getAccounts() {
         return this.post({
             body: { status: "ACCOUNT_STATUS_ALL" },
-            method: "GetAccounts",
+            endpoint: "UsersService/GetAccounts",
             schema: accountsResponseSchema,
-            service: "UsersService",
         });
     }
 
     getPortfolio(accountId: string) {
         return this.post({
             body: { accountId, currency: "RUB" },
-            method: "GetPortfolio",
+            endpoint: "OperationsService/GetPortfolio",
             schema: portfolioResponseSchema,
-            service: "OperationsService",
         });
     }
 
     getWithdrawLimits(accountId: string) {
         return this.post({
             body: { accountId },
-            method: "GetWithdrawLimits",
+            endpoint: "OperationsService/GetWithdrawLimits",
             schema: withdrawLimitsResponseSchema,
-            service: "OperationsService",
         });
+    }
+
+    getPositions(accountId: string) {
+        return this.post({ body: { accountId }, endpoint: "OperationsService/GetPositions", schema: positionsResponseSchema });
+    }
+
+    getAccruedInterests(instrumentId: string, from: string, to: string) {
+        return this.post({ body: { instrumentId, from, to }, endpoint: "InstrumentsService/GetAccruedInterests", schema: accruedInterestsResponseSchema });
+    }
+
+    getCurrencies() {
+        return this.post({ body: { instrumentStatus: "INSTRUMENT_STATUS_ALL" }, endpoint: "InstrumentsService/Currencies", schema: currenciesResponseSchema });
+    }
+
+    async getFundNav() {
+        try {
+            // Public fund-wide data only. Never forward the investment token or account/session information.
+            const response = await axios.get("https://api-invest-gw.tinkoff.ru/capital/funds/v1/portfolio/dynamic", {
+                headers: { Accept: "application/json", Authorization: undefined, Cookie: undefined },
+                httpsAgent: this.httpsAgent,
+                maxContentLength: 2_097_152,
+                maxRedirects: 0,
+                proxy: false,
+                responseType: "json",
+                timeout: this.config.timeoutMs,
+            });
+            const parsed = fundNavResponseSchema.safeParse(response.data);
+            if (!parsed.success) {throw new Error("invalid fund data");}
+            return parsed.data;
+        } catch {
+            throw new Error("Не удалось подтвердить опубликованные расчётные стоимости паёв на официальном API Т-Капитала.");
+        }
     }
 
     getOperationsByCursor(request: TBankOperationsRequest) {
         return this.post({
             body: request,
-            method: "GetOperationsByCursor",
+            endpoint: "OperationsService/GetOperationsByCursor",
             schema: operationsByCursorResponseSchema,
-            service: "OperationsService",
         });
     }
 
     getCandles(request: TBankCandlesRequest) {
         return this.post({
             body: request,
-            method: "GetCandles",
+            endpoint: "MarketDataService/GetCandles",
             schema: candlesResponseSchema,
-            service: "MarketDataService",
         });
     }
 
     getLastPrices(instrumentIds: string[]) {
         return this.post({
             body: { instrumentId: instrumentIds },
-            method: "GetLastPrices",
+            endpoint: "MarketDataService/GetLastPrices",
             schema: lastPricesResponseSchema,
-            service: "MarketDataService",
         });
     }
 
     getInstrument(instrumentId: string) {
         return this.post({
             body: { classCode: "", id: instrumentId, idType: "INSTRUMENT_ID_TYPE_ID" },
-            method: "GetInstrumentBy",
+            endpoint: "InstrumentsService/GetInstrumentBy",
             schema: instrumentResponseSchema,
-            service: "InstrumentsService",
         });
+    }
+
+    getCatalog(kind: CatalogKind) {
+        const endpoints = {
+            bond: "InstrumentsService/Bonds",
+            etf: "InstrumentsService/Etfs",
+            index: "InstrumentsService/Indicatives",
+            share: "InstrumentsService/Shares",
+        } as const;
+        return this.post({
+            body: kind === "index" ? {} : { instrumentStatus: "INSTRUMENT_STATUS_ALL" },
+            endpoint: endpoints[kind],
+            schema: catalogResponseSchema,
+            maxResponseBytes: 33_554_432,
+        });
+    }
+
+    getInstrumentProfile(instrumentId: string, kind: "share" | "bond" | "etf") {
+        const endpoints = { bond: "InstrumentsService/BondBy", etf: "InstrumentsService/EtfBy", share: "InstrumentsService/ShareBy" } as const;
+        return this.post({
+            body: { id: instrumentId, idType: "INSTRUMENT_ID_TYPE_UID" },
+            endpoint: endpoints[kind],
+            schema: marketInstrumentResponseSchema,
+        });
+    }
+
+    getMarketInstrument(instrumentId: string) {
+        return this.post({
+            body: { id: instrumentId, idType: "INSTRUMENT_ID_TYPE_UID" },
+            endpoint: "InstrumentsService/GetInstrumentBy",
+            schema: marketInstrumentResponseSchema,
+        });
+    }
+
+    getDividends(instrumentId: string, from: string, to: string) {
+        return this.post({ body: { instrumentId, from, to }, endpoint: "InstrumentsService/GetDividends", schema: dividendsResponseSchema });
+    }
+
+    getBondCoupons(instrumentId: string, from: string, to: string) {
+        return this.post({ body: { instrumentId, from, to }, endpoint: "InstrumentsService/GetBondCoupons", schema: couponsResponseSchema });
+    }
+
+    getBondEvents(instrumentId: string, from: string, to: string) {
+        return this.post({ body: { instrumentId, from, to, type: "EVENT_TYPE_MTY" }, endpoint: "InstrumentsService/GetBondEvents", schema: bondEventsResponseSchema });
+    }
+
+    getAssetReports(instrumentId: string, from: string, to: string) {
+        return this.post({ body: { instrumentId, from, to }, endpoint: "InstrumentsService/GetAssetReports", schema: reportsResponseSchema });
+    }
+
+    getAssetFundamentals(assets: string[]) {
+        return this.post({ body: { assets }, endpoint: "InstrumentsService/GetAssetFundamentals", schema: fundamentalsResponseSchema });
     }
 }

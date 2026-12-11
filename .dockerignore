@@ -1,5 +1,7 @@
 node_modules
 npm-debug.log
+pnpm-debug.log*
+.pnpm-store
 Dockerfile
 .dockerignore
 .git
@@ -7,4 +9,6 @@ Dockerfile
 README.md
 .env
 .env.example
-*.log 
+.env*.local
+secrets/
+*.log

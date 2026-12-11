@@ -2,12 +2,17 @@ import { z } from "zod";
 
 const dateTimeSchema = z.string().datetime().endsWith("Z", "Timestamp must be in UTC and end with Z");
 const accountIdSchema = z.string().trim().min(1).max(128);
+const accountSelectionShapes = {
+    all: { scope: z.literal("all") },
+    one: { accountId: accountIdSchema },
+};
 
 export const accountsRequestSchema = z.object({}).strict();
 
-export const portfolioRequestSchema = z.object({
-    accountId: accountIdSchema,
-}).strict();
+export const portfolioRequestSchema = z.union([
+    z.object(accountSelectionShapes.one).strict(),
+    z.object(accountSelectionShapes.all).strict(),
+]);
 
 export const normalizedOperationTypeSchema = z.enum([
     "buy",
@@ -21,14 +26,18 @@ export const normalizedOperationTypeSchema = z.enum([
     "other",
 ]);
 
-export const operationsRequestSchema = z.object({
-    accountId: accountIdSchema,
+const operationsRequestFields = {
     cursor: z.string().trim().min(1).max(4096).optional(),
     from: dateTimeSchema.optional(),
     limit: z.number().int().min(3).max(1000).default(100),
     to: dateTimeSchema.optional(),
     types: z.array(normalizedOperationTypeSchema).max(9).optional(),
-}).strict().superRefine((value, context) => {
+};
+
+export const operationsRequestSchema = z.union([
+    z.object({ ...accountSelectionShapes.one, ...operationsRequestFields }).strict(),
+    z.object({ ...accountSelectionShapes.all, ...operationsRequestFields }).strict(),
+]).superRefine((value, context) => {
     if (value.from && value.to && Date.parse(value.from) > Date.parse(value.to)) {
         context.addIssue({
             code: z.ZodIssueCode.custom,
@@ -39,12 +48,23 @@ export const operationsRequestSchema = z.object({
 
 });
 
-export const analyticsRequestSchema = z.object({
-    accountId: accountIdSchema,
+const analyticsRequestFields = {
     from: dateTimeSchema.optional(),
     interval: z.enum(["day", "week", "month"]).default("day"),
+    period: z.literal("all").optional(),
     to: dateTimeSchema.optional(),
-}).strict().superRefine((value, context) => {
+};
+
+export const analyticsRequestSchema = z.union([
+    z.object({ ...accountSelectionShapes.one, ...analyticsRequestFields }).strict(),
+    z.object({ ...accountSelectionShapes.all, ...analyticsRequestFields }).strict(),
+]).superRefine((value, context) => {
+    if (value.period === "all") {
+        if (value.from) {
+            context.addIssue({ code: z.ZodIssueCode.custom, message: "All-time start is resolved from account opening dates; omit from", path: ["from"] });
+        }
+        return;
+    }
     if (value.from && value.to && Date.parse(value.from) > Date.parse(value.to)) {
         context.addIssue({
             code: z.ZodIssueCode.custom,

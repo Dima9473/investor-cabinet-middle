@@ -1,7 +1,7 @@
 import { Context } from "koa";
 import { z } from "zod";
 
-import { ApiResponse } from "../contracts/readOnly";
+import { ApiMeta, ApiResponse } from "../contracts/readOnly";
 import { ApiError } from "../errors/apiError";
 import { TBankReadOnlyService } from "../utils/services/banks/tBank/readOnlyService";
 import {
@@ -15,7 +15,7 @@ import {
 
 type RequestWithBody = Context["request"] & { body?: unknown };
 
-const parseBody = <TSchema extends z.ZodTypeAny>(ctx: Context, schema: TSchema): z.output<TSchema> => {
+export const parseBody = <TSchema extends z.ZodTypeAny>(ctx: Context, schema: TSchema): z.output<TSchema> => {
     const parsed = schema.safeParse((ctx.request as RequestWithBody).body ?? {});
 
     if (!parsed.success) {
@@ -44,10 +44,10 @@ const getService = (ctx: Context): TBankReadOnlyService => {
     return new TBankReadOnlyService();
 };
 
-const respond = <T>(ctx: Context, data: T): void => {
+export const respond = <T>(ctx: Context, data: T, source: ApiMeta["source"] = "t-bank"): void => {
     const response: ApiResponse<T> = {
         data,
-        meta: { generatedAt: new Date().toISOString(), source: "t-bank" },
+        meta: { generatedAt: new Date().toISOString(), source },
     };
     ctx.status = 200;
     ctx.body = response;
