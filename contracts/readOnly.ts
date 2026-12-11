@@ -6,7 +6,7 @@ export type Money = {
 
 export type ApiMeta = {
     generatedAt: string;
-    source: "demo" | "t-bank";
+    source: "demo" | "t-bank" | "cbr";
 };
 
 export type ApiResponse<T> = {
@@ -22,16 +22,21 @@ export type Account = {
     providerStatus?: string;
     providerType?: string;
     status: "closed" | "open" | "unknown";
-    type: "broker" | "iis" | "invest-box" | "unknown";
+    type: "broker" | "iis" | "invest-box" | "smart" | "unknown";
 };
 
 export type AccountsData = {
     accounts: Account[];
 };
 
+export type AccountScopeData =
+    | { accountId: string; accountIds: string[]; scope: "account" }
+    | { accountIds: string[]; scope: "all" };
+
 export type InstrumentKind = "bond" | "currency" | "etf" | "future" | "other" | "share";
 
 export type PortfolioPosition = {
+    accountIds: string[];
     averagePrice?: Money;
     currentPrice: Money;
     expectedYield: Money;
@@ -52,8 +57,7 @@ export type AllocationItem = {
     value: Money;
 };
 
-export type PortfolioData = {
-    accountId: string;
+export type PortfolioData = AccountScopeData & {
     allocation: AllocationItem[];
     asOf: string;
     availableCash: Money[];
@@ -69,6 +73,7 @@ export type OperationType = "buy" | "coupon" | "deposit" | "dividend" | "fee" | 
 export type OperationStatus = "cancelled" | "done" | "pending" | "unknown";
 
 export type Operation = {
+    accountId?: string;
     description: string;
     figi?: string;
     id: string;
@@ -85,8 +90,7 @@ export type Operation = {
     type: OperationType;
 };
 
-export type OperationsData = {
-    accountId: string;
+export type OperationsData = AccountScopeData & {
     hasNext: boolean;
     items: Operation[];
     nextCursor: null | string;
@@ -105,12 +109,26 @@ export type IncomePoint = {
     period: string;
 };
 
-export type AnalyticsData = {
-    accountId: string;
+type PeriodIncomeBase = {
+    estimated: true;
+    from: string;
+    methodology: "operations-reconstruction";
+    returnPercent: number | null;
+    to: string;
+    warnings: string[];
+};
+
+export type PeriodIncome = PeriodIncomeBase & (
+    | { status: "calculated"; amount: Money; deposits: Money; endValue: Money; startValue: Money; withdrawals: Money }
+    | { status: "unavailable"; amount: null; deposits: null; endValue: null; startValue: null; withdrawals: null }
+);
+
+export type AnalyticsData = AccountScopeData & {
     asOf: string;
     baseCurrency: string;
     contribution: Array<{ amount: Money; kind: InstrumentKind; percent: number }>;
     income: IncomePoint[];
+    periodIncome?: PeriodIncome;
     performance: PerformancePoint[];
     quality: {
         coveragePercent: number;

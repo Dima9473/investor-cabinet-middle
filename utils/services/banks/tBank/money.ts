@@ -35,6 +35,15 @@ export const decimalStringToNano = (value: string): bigint => {
     return match[1] === "-" ? -absolute : absolute;
 };
 
+export const nanoToDecimalString = (totalNano: bigint): string => {
+    const negative = totalNano < 0n;
+    const absolute = negative ? -totalNano : totalNano;
+    const units = absolute / NANO_FACTOR;
+    const fraction = (absolute % NANO_FACTOR).toString().padStart(9, "0").replace(/0+$/, "");
+
+    return `${negative ? "-" : ""}${units}${fraction ? `.${fraction}` : ""}`;
+};
+
 export const moneyToNano = (value: Money | RawMoney): bigint => quotationToNano(value);
 
 export const moneyFromNano = (currency: string, totalNano: bigint): Money => ({
